@@ -11,7 +11,8 @@ struct PowerState: Sendable {
         state.onBattery = (IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?) == kIOPSBatteryPowerValue
         let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] ?? []
         for source in sources {
-            guard let description = IOPSGetPowerSourceDescription(info, source)?.takeRetainedValue() as? [String: Any],
+            // CoreFoundation Get Rule: IOPSGetPowerSourceDescription returns an unretained CFDictionary owned by `info`.
+            guard let description = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
                   description[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
                   let current = description[kIOPSCurrentCapacityKey] as? Int,
                   let max = description[kIOPSMaxCapacityKey] as? Int, max > 0 else { continue }
