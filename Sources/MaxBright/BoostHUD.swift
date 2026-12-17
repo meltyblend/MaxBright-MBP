@@ -7,12 +7,19 @@ final class BoostHUD {
     private static let cornerRadius: CGFloat = 16
 
     private let panel: NSPanel
+    private let host: NSHostingView<HUDView>
     private let readings = HUDReadings()
-    private var refreshTimer: Timer?
-    private var hideTask: Task<Void, Never>?
+    private nonisolated(unsafe) var refreshTimer: Timer?
+    private nonisolated(unsafe) var hideTask: Task<Void, Never>?
+
+    private final class SendableTimer: @unchecked Sendable {
+        let timer: Timer
+        init(_ timer: Timer) { self.timer = timer }
+    }
 
     init(controller: BrightnessController) {
         let host = NSHostingView(rootView: HUDView(controller: controller, readings: readings))
+        self.host = host
         let size = host.fittingSize
 
         let background = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
@@ -36,9 +43,46 @@ final class BoostHUD {
         panel.contentView = background
     }
 
-    func show() {
-        guard let screen = NSScreen.screens.first(where: { $0.displayID.map { CGDisplayIsBuiltin($0) != 0 } ?? false })
-                ?? NSScreen.main else { return }
+    deinit {
+        hideTask?.cancel()
+        if let timer = refreshTimer {
+            if Thread.isMainThread {
+                timer.invalidate()
+            } else {
+                let box = SendableTimer(timer)
+                DispatchQueue.main.async { box.timer.invalidate() }
+            }
+        }
+    }
+
+    func stop() {
+        hideTask?.cancel()
+        hideTask = nil
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        panel.orderOut(nil)
+    }
+
+    func show(mode: BrightnessController.HUDMode = .boost) {
+        hideTask?.cancel()
+        hideTask = nil
+
+        let mouseLocation = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { $0.displayID.map { CGDisplayIsBuiltin($0) != 0 } ?? false })
+            ?? NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        guard let screen else { return }
+
+        readings.mode = mode
+        readings.update()
+        host.layoutSubtreeIfNeeded()
+
+        let fittingSize = host.fittingSize
+        if fittingSize.width > 0, fittingSize.height > 0, panel.frame.size != fittingSize {
+            panel.setContentSize(fittingSize)
+        }
+
         let size = panel.frame.size
         panel.setFrameOrigin(NSPoint(x: screen.frame.midX - size.width / 2,
                                      y: screen.frame.minY + screen.frame.height * 0.12))
@@ -51,22 +95,26 @@ final class BoostHUD {
 
         // The brightness and nits change outside the app (the setting applies a moment after it is set, and the
         // panel ramps in and out of EDR mode), so keep reading them while the HUD is up.
-        readings.update()
         if refreshTimer == nil {
             let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.readings.update() }
+                Task { @MainActor [weak self] in
+                    self?.readings.update()
+                }
             }
             RunLoop.main.add(timer, forMode: .common)
             refreshTimer = timer
         }
 
-        hideTask?.cancel()
         hideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
             guard let self, !Task.isCancelled else { return }
-            await NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.4
-                self.panel.animator().alphaValue = 0
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                NSAnimationContext.runAnimationGroup({ context in
+                    context.duration = 0.4
+                    self.panel.animator().alphaValue = 0
+                }, completionHandler: {
+                    continuation.resume()
+                })
             }
             guard !Task.isCancelled else { return }
             self.panel.orderOut(nil)
@@ -92,12 +140,15 @@ final class BoostHUD {
 /// change. (A TimelineView in this never-key panel doesn't reliably tick.)
 @MainActor
 private final class HUDReadings: ObservableObject {
+    @Published var mode: BrightnessController.HUDMode = .boost
     @Published private(set) var brightness: Double = 0
     @Published private(set) var standardNits: Double?
 
     func update() {
-        let brightness = Double(PanelLuminance.userBrightness() ?? 0)
-        let standardNits = PanelLuminance.standardWhiteNits()
+        let rawBrightness = PanelLuminance.userBrightness() ?? 0
+        let brightness = rawBrightness.isFinite ? Double(min(max(rawBrightness, 0), 1)) : 0
+        let rawNits = PanelLuminance.standardWhiteNits()
+        let standardNits = (rawNits?.isFinite == true) ? rawNits : nil
         if brightness != self.brightness { self.brightness = brightness }
         if standardNits != self.standardNits { self.standardNits = standardNits }
     }
@@ -107,26 +158,34 @@ private struct HUDView: View {
     @ObservedObject var controller: BrightnessController
     @ObservedObject var readings: HUDReadings
 
+    private var showsBoost: Bool {
+        readings.mode == .boost && controller.isEnabled
+    }
+
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: controller.isBoosting ? "sun.max.fill" : "sun.max")
+            Image(systemName: (showsBoost && controller.isBoosting) ? "sun.max.fill" : "sun.max")
                 .font(.system(size: 26))
-                .foregroundStyle(controller.isBoosting ? Color.orange : Color.secondary)
+                .foregroundStyle((showsBoost && controller.isBoosting) ? Color.orange : Color.secondary)
                 .frame(width: 32)
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
-                    Text(controller.isEnabled ? "XDR boost" : "Brightness").font(.headline)
+                    Text(showsBoost ? "XDR boost" : "Brightness")
+                        .font(.headline)
+                        .lineLimit(1)
                     Spacer()
                     Text(detail)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
                 // Drawn by hand: a ProgressView in a window that never becomes key renders grey.
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
                         Capsule().fill(.quaternary)
                         Capsule()
-                            .fill(controller.isEnabled ? Color.orange : Color.primary)
+                            .fill(showsBoost ? Color.orange : Color.primary)
                             .frame(width: proxy.size.width * level)
                     }
                 }
@@ -135,29 +194,37 @@ private struct HUDView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
-        .frame(width: 280)
+        .frame(width: 320)
     }
 
-    /// The boost while it is on, otherwise the system brightness setting.
+    /// The boost while it is on and in boost mode, otherwise the system brightness setting.
     private var level: Double {
-        let range = BrightnessController.boostRange
-        return controller.isEnabled
-            ? (controller.boost - range.lowerBound) / (range.upperBound - range.lowerBound)
-            : readings.brightness
+        let raw: Double
+        if showsBoost {
+            let range = BrightnessController.boostRange
+            raw = (controller.boost - range.lowerBound) / (range.upperBound - range.lowerBound)
+        } else {
+            raw = readings.brightness
+        }
+        guard raw.isFinite else { return 0 }
+        return min(max(raw, 0), 1)
     }
 
     private var detail: String {
+        if !showsBoost {
+            let amount = "\(PanelLuminance.safeRoundedInt(level * 100))%"
+            guard let nits = readings.standardNits, nits.isFinite else { return amount }
+            return "\(amount) · \(PanelLuminance.safeRoundedInt(nits * controller.builtInAppliedBoost)) nits"
+        }
         switch controller.status {
         case .paused(let reason):
             return "Paused · \(reason)"
         case .unsupported:
             return "No XDR display"
         case .off, .engaging, .active:
-            let amount = controller.isEnabled
-                ? "+\(Int(((controller.boost - 1) * 100).rounded()))%"
-                : "\(Int((level * 100).rounded()))%"
-            guard let nits = readings.standardNits else { return amount }
-            return "\(amount) · \(Int((nits * controller.appliedBoost).rounded())) nits"
+            let amount = "+\(PanelLuminance.safeRoundedInt((controller.boost - 1) * 100))%"
+            guard let nits = readings.standardNits, nits.isFinite else { return amount }
+            return "\(amount) · \(PanelLuminance.safeRoundedInt(nits * controller.builtInAppliedBoost)) nits"
         }
     }
 }

@@ -5,7 +5,7 @@ import SwiftUI
 @main
 struct MaxBrightApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @ObservedObject private var controller = BrightnessController.shared
+    @StateObject private var controller = BrightnessController.shared
 
     var body: some Scene {
         MenuBarExtra {
@@ -17,72 +17,84 @@ struct MaxBrightApp: App {
     }
 }
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKeys: HotKeyCenter?
     private var hud: BoostHUD?
+    private var hasFinishedLaunching = false
+    private var pendingURLs: [URL] = []
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    nonisolated func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
+            if CommandLine.arguments.contains("--unregister-login-item") {
+                LoginItem.unregisterForUninstall()
+                NSApp.terminate(nil)
+                return
+            }
+
             let controller = BrightnessController.shared
             let hud = BoostHUD(controller: controller)
-            controller.onBrightnessKey = { hud.show() }
+            controller.onBrightnessKey = { mode in
+                hud.show(mode: mode)
+            }
             controller.start()
 
             let modifiers = controlKey | optionKey | cmdKey
             let hotKeys = HotKeyCenter()
             hotKeys.register(keyCode: kVK_ANSI_B, modifiers: modifiers) {
-                MainActor.assumeIsolated {
-                    controller.isEnabled.toggle()
-                    hud.show()
-                }
+                controller.isEnabled.toggle()
+                hud.show(mode: .boost)
             }
             hotKeys.register(keyCode: kVK_ANSI_Equal, modifiers: modifiers) {
-                MainActor.assumeIsolated {
-                    controller.stepBoost(up: true)
-                    hud.show()
-                }
+                controller.stepBoost(up: true)
+                hud.show(mode: .boost)
             }
             hotKeys.register(keyCode: kVK_ANSI_Minus, modifiers: modifiers) {
-                MainActor.assumeIsolated {
-                    controller.stepBoost(up: false)
-                    hud.show()
-                }
+                controller.stepBoost(up: false)
+                hud.show(mode: .boost)
             }
             self.hotKeys = hotKeys
             self.hud = hud
+            hasFinishedLaunching = true
+
+            if !pendingURLs.isEmpty {
+                let urls = pendingURLs
+                pendingURLs.removeAll()
+                handleURLs(urls)
+            }
         }
     }
 
     /// Handles the links the `maxbright` command sends: maxbright://on, maxbright://off, maxbright://toggle,
     /// maxbright://boost/60 (percent above the standard maximum) and maxbright://quit. Shortcuts and launchers can
     /// use them too.
-    func application(_ application: NSApplication, open urls: [URL]) {
+    nonisolated func application(_ application: NSApplication, open urls: [URL]) {
         MainActor.assumeIsolated {
-            let controller = BrightnessController.shared
-            for url in urls where url.scheme == "maxbright" {
-                switch url.host {
-                case "quit":
-                    NSApp.terminate(nil)
-                    return
-                case "on":
-                    controller.isEnabled = true
-                case "off":
-                    controller.isEnabled = false
-                case "toggle":
-                    controller.isEnabled.toggle()
-                case "boost":
-                    guard let percent = Double(url.lastPathComponent) else { continue }
-                    controller.boost = 1 + percent / 100
-                    controller.isEnabled = true
-                default:
-                    continue
-                }
-                hud?.show()
+            if !hasFinishedLaunching {
+                pendingURLs.append(contentsOf: urls)
+                return
             }
+            handleURLs(urls)
         }
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        MainActor.assumeIsolated { BrightnessController.shared.shutdown() }
+    nonisolated func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            hud?.stop()
+            BrightnessController.shared.shutdown()
+        }
+    }
+
+    private func handleURLs(_ urls: [URL]) {
+        let controller = BrightnessController.shared
+        for url in urls {
+            guard let action = BrightnessController.parseCommandURL(url) else { continue }
+            if case .quit = action {
+                NSApp.terminate(nil)
+                return
+            }
+            controller.applyCommandURLAction(action)
+            hud?.show(mode: .boost)
+        }
     }
 }

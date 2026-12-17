@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// A snapshot of a display's gamma (transfer) table.
-struct GammaTable {
+struct GammaTable: Sendable {
     var red: [CGGammaValue]
     var green: [CGGammaValue]
     var blue: [CGGammaValue]
@@ -14,13 +14,14 @@ struct GammaTable {
         var r = [CGGammaValue](repeating: 0, count: Int(size)), g = r, b = r
         var count: UInt32 = 0
         guard CGGetDisplayTransferByTable(display, size, &r, &g, &b, &count) == .success, count > 0 else { return nil }
-        let n = Int(count)
+        let n = min(Int(count), Int(size))
         return GammaTable(red: Array(r[..<n]), green: Array(g[..<n]), blue: Array(b[..<n]))
     }
 
     @discardableResult
     func write(to display: CGDirectDisplayID) -> Bool {
-        CGSetDisplayTransferByTable(display, UInt32(red.count), red, green, blue) == .success
+        guard !red.isEmpty, red.count == green.count, red.count == blue.count else { return false }
+        return CGSetDisplayTransferByTable(display, UInt32(red.count), red, green, blue) == .success
     }
 
     var peak: CGGammaValue {
@@ -28,7 +29,8 @@ struct GammaTable {
     }
 
     func scaled(by factor: CGGammaValue) -> GammaTable {
-        GammaTable(red: red.map { $0 * factor }, green: green.map { $0 * factor }, blue: blue.map { $0 * factor })
+        guard factor.isFinite else { return self }
+        return GammaTable(red: red.map { $0 * factor }, green: green.map { $0 * factor }, blue: blue.map { $0 * factor })
     }
 
     /// The table rescaled so it never maps past SDR white.

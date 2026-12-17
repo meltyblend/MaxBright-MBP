@@ -4,6 +4,7 @@ import SwiftUI
 struct MenuView: View {
     @ObservedObject var controller: BrightnessController
     @State private var loginStatus = LoginItem.status
+    @State private var loginError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -16,7 +17,11 @@ struct MenuView: View {
         }
         .padding(16)
         .frame(width: 300)
-        .onAppear { loginStatus = LoginItem.status }
+        .onAppear {
+            loginStatus = LoginItem.status
+            loginError = nil
+            controller.recheckAccessibility()
+        }
     }
 
     private var header: some View {
@@ -47,8 +52,8 @@ struct MenuView: View {
                 HStack {
                     Text("Maximum brightness")
                     Spacer()
-                    if let standardNits {
-                        Text("\(Int((standardNits * controller.appliedBoost).rounded())) nits")
+                    if let standardNits, standardNits.isFinite {
+                        Text("\(PanelLuminance.safeRoundedInt(standardNits * controller.builtInAppliedBoost)) nits")
                             .monospacedDigit()
                             .fontWeight(.medium)
                     }
@@ -60,8 +65,8 @@ struct MenuView: View {
                 }
                 .disabled(!controller.isEnabled)
                 Group {
-                    if let standardNits {
-                        Text("+\(boostPercent)% over the standard \(Int(standardNits.rounded())) nits")
+                    if let standardNits, standardNits.isFinite {
+                        Text("+\(boostPercent)% over the standard \(PanelLuminance.safeRoundedInt(standardNits)) nits")
                     } else {
                         Text("+\(boostPercent)% over the standard maximum")
                     }
@@ -74,15 +79,25 @@ struct MenuView: View {
     }
 
     private var boostPercent: Int {
-        Int(((controller.boost - 1) * 100).rounded())
+        PanelLuminance.safeRoundedInt((controller.boost - 1) * 100)
     }
 
     private var settings: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("Launch at login", isOn: Binding(
                 get: { loginStatus == .enabled || loginStatus == .requiresApproval },
-                set: { LoginItem.setEnabled($0); loginStatus = LoginItem.status }
+                set: {
+                    loginError = LoginItem.setEnabled($0)
+                    loginStatus = LoginItem.status
+                }
             ))
+            if let loginError {
+                Text(loginError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 20)
+            }
             if loginStatus == .requiresApproval {
                 Button("Approve in System Settings…") { LoginItem.openSystemSettings() }
                     .buttonStyle(.link)
@@ -129,8 +144,11 @@ struct MenuView: View {
         case .engaging:
             return "Engaging XDR…"
         case .active(let effective):
+            if effective <= 1.001 && controller.boost <= 1.001 {
+                return "Active (+0%) · standard brightness"
+            }
             if effective < controller.boost - 0.01 {
-                return "Active · held at +\(Int(((effective - 1) * 100).rounded()))% by display headroom"
+                return "Active · held at +\(PanelLuminance.safeRoundedInt((effective - 1) * 100))% by display headroom"
             }
             return "Active · XDR brightness unlocked"
         case .paused(let reason):

@@ -52,7 +52,7 @@ The installer also adds a `maxbright` command:
 | `maxbright` | Turn the boost on, starting MaxBright if needed |
 | `maxbright off` | Turn the boost off |
 | `maxbright toggle` | Switch the boost on or off |
-| `maxbright 60` | Set the boost to +60% and turn it on |
+| `maxbright 60` | Set the boost to +60% and turn it on (`maxbright 0` turns the boost off) |
 | `maxbright status` | Show whether MaxBright is running and the current boost |
 | `maxbright quit` | Quit MaxBright, restoring the display |
 
@@ -104,9 +104,11 @@ You only need this to change MaxBright or publish a release. It requires Xcode o
 
 To publish an update:
 
-1. Bump `CFBundleShortVersionString` in `Resources/Info.plist`.
-2. Run `./build.sh release`.
-3. Run `gh release create v1.1 build/MaxBright.zip`.
+1. Bump both `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist`.
+2. Run `./build.sh release` (creates `build/MaxBright.zip` and `build/MaxBright.zip.sha256`).
+3. Run `gh release create v1.1 build/MaxBright.zip build/MaxBright.zip.sha256`.
+
+Note: `CFBundleIdentifier` remains `io.github.maxbright` so existing installations retain their saved settings, Login Item registration, and Accessibility permission continuity across updates.
 
 The installer always fetches the newest release.
 

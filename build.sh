@@ -4,6 +4,32 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+usage() {
+    echo "Usage: $0 [release | install]"
+}
+
+if [[ "$#" -gt 1 ]]; then
+    usage >&2
+    exit 1
+fi
+
+mode=""
+if [[ "$#" -eq 1 ]]; then
+    case "$1" in
+        release|install)
+            mode="$1"
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            usage >&2
+            exit 1
+            ;;
+    esac
+fi
+
 swift build -c release --arch arm64
 BIN="$(swift build -c release --arch arm64 --show-bin-path)/MaxBright"
 
@@ -18,19 +44,39 @@ chmod +x "$APP/Contents/Resources/maxbright"
 codesign --force --sign - "$APP"
 echo "Built $APP"
 
-if [[ "${1:-}" == "release" ]]; then
-    rm -f build/MaxBright.zip
+if [[ "$mode" == "release" ]]; then
+    rm -f build/MaxBright.zip build/MaxBright.zip.sha256
     ditto -c -k --keepParent "$APP" build/MaxBright.zip
-    echo "Packaged build/MaxBright.zip"
+    (cd build && shasum -a 256 MaxBright.zip > MaxBright.zip.sha256)
+    echo "Packaged build/MaxBright.zip and build/MaxBright.zip.sha256"
 fi
 
-if [[ "${1:-}" == "install" ]]; then
-    pkill -x MaxBright 2>/dev/null && sleep 1 || true
+if [[ "$mode" == "install" ]]; then
+    BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Resources/Info.plist)"
+    UID_NUM="$(id -u)"
+    if pgrep -u "$UID_NUM" -x MaxBright >/dev/null; then
+        osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
+        for _ in {1..25}; do
+            pgrep -u "$UID_NUM" -x MaxBright >/dev/null || break
+            sleep 0.2
+        done
+        if pgrep -u "$UID_NUM" -x MaxBright >/dev/null; then
+            pkill -u "$UID_NUM" -x MaxBright >/dev/null 2>&1 || true
+            for _ in {1..10}; do
+                pgrep -u "$UID_NUM" -x MaxBright >/dev/null || break
+                sleep 0.2
+            done
+        fi
+    fi
+    if [[ ! -w /Applications ]] || [[ -e /Applications/MaxBright.app && ! -w /Applications/MaxBright.app ]]; then
+        echo "Error: /Applications/MaxBright.app is not writable. Rerun with sudo or check permissions." >&2
+        exit 1
+    fi
     rm -rf /Applications/MaxBright.app
     ditto "$APP" /Applications/MaxBright.app
     # Ad-hoc signed builds get a new identity each time, so an earlier Accessibility grant no longer matches.
     # Clear it so the new build can ask again.
-    tccutil reset Accessibility io.github.maxbright >/dev/null 2>&1 || true
+    tccutil reset Accessibility "$BUNDLE_ID" >/dev/null 2>&1 || true
     open /Applications/MaxBright.app
     echo "Installed to /Applications/MaxBright.app"
 

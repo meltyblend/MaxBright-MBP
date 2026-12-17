@@ -8,7 +8,7 @@ usage: maxbright [on | off | toggle | <percent> | status | quit]
   on         turn the boost on (the default)
   off        turn the boost off
   toggle     switch the boost on or off
-  <percent>  set the boost from 0 to 100 and turn it on, e.g. `maxbright 60`
+  <percent>  set the boost from 0 to 100, e.g. `maxbright 60` (0/+0% turns boost off)
   status     show whether MaxBright is running and the current boost
   quit       quit MaxBright, restoring the display
 EOF
@@ -16,27 +16,93 @@ EOF
 
 # This script ships inside MaxBright.app/Contents/Resources; send commands to that copy of the app.
 app="$(cd "$(dirname "$(realpath "$0")")/../.." && pwd)"
+bundle_id=$(defaults read "$app/Contents/Info.plist" CFBundleIdentifier 2>/dev/null || echo io.github.maxbright)
 send() { open -g -a "$app" "maxbright://$1"; }
 
-command="${1:-on}"
+if [ "$#" -gt 1 ]; then
+    usage >&2
+    exit 1
+fi
+if [ "$#" -eq 0 ]; then
+    command="on"
+else
+    command="$1"
+fi
+
 case "$command" in
     on | off | toggle)
         send "$command"
         ;;
     quit)
         # Sending a link would launch MaxBright just to quit it, so check first.
-        if pgrep -x MaxBright >/dev/null; then
+        if pgrep -u "$(id -u)" -x MaxBright >/dev/null; then
             send quit
         else
             echo "MaxBright isn't running"
         fi
         ;;
     status)
-        if pgrep -x MaxBright >/dev/null; then state="running"; else state="not running"; fi
-        enabled=$(defaults read io.github.maxbright enabled 2>/dev/null || echo 1)
-        boost=$(defaults read io.github.maxbright boost 2>/dev/null || echo 1.6)
-        percent=$(awk -v boost="$boost" 'BEGIN { printf "%d", (boost - 1) * 100 + 0.5 }')
-        if [ "$enabled" = 1 ]; then
+        if pgrep -u "$(id -u)" -x MaxBright >/dev/null; then
+            running=1
+            state="running"
+        else
+            running=0
+            state="not running"
+        fi
+        enabled=$(defaults read "$bundle_id" enabled 2>/dev/null || echo 1)
+        boost=$(defaults read "$bundle_id" boost 2>/dev/null || echo 1.6)
+        if ! echo "$boost" | grep -Eq '^[+-]?[0-9]+([.][0-9]+)?$'; then
+            boost=1.6
+        fi
+        percent=$(awk -v boost="$boost" 'BEGIN { p = int((boost - 1) * 100 + 0.5); if (p < 0) p = 0; if (p > 100) p = 100; printf "%d", p }')
+        runtime_status=""
+        effective_boost=""
+        if [ "$running" = 1 ]; then
+            runtime_status=$(defaults read "$bundle_id" runtimeStatus 2>/dev/null || true)
+            effective_boost=$(defaults read "$bundle_id" effectiveBoost 2>/dev/null || true)
+        fi
+        if [ "$running" = 1 ] && [ -n "$runtime_status" ]; then
+            case "$runtime_status" in
+                off)
+                    echo "MaxBright is running, boost off (set to +$percent%)"
+                    ;;
+                engaging)
+                    echo "MaxBright is running, boost engaging (target +$percent%)"
+                    ;;
+                active*)
+                    if [ -n "$effective_boost" ] && echo "$effective_boost" | grep -Eq '^[+-]?[0-9]+([.][0-9]+)?$'; then
+                        eff_percent=$(awk -v boost="$effective_boost" 'BEGIN { p = int((boost - 1) * 100 + 0.5); if (p < 0) p = 0; if (p > 100) p = 100; printf "%d", p }')
+                        if [ "$eff_percent" -eq 0 ] && [ "$percent" -eq 0 ]; then
+                            echo "MaxBright is running, boost on at +0% (standard brightness)"
+                        elif [ "$eff_percent" != "$percent" ]; then
+                            echo "MaxBright is running, boost on at +$eff_percent% (clamped from +$percent%)"
+                        else
+                            echo "MaxBright is running, boost on at +$eff_percent%"
+                        fi
+                    else
+                        echo "MaxBright is running, boost on at +$percent%"
+                    fi
+                    ;;
+                paused:*)
+                    reason=${runtime_status#paused:}
+                    reason=${reason#"${reason%%[! ]*}"}
+                    if [ -n "$reason" ]; then
+                        echo "MaxBright is running, boost paused ($reason; set to +$percent%)"
+                    else
+                        echo "MaxBright is running, boost paused (set to +$percent%)"
+                    fi
+                    ;;
+                paused)
+                    echo "MaxBright is running, boost paused (set to +$percent%)"
+                    ;;
+                unsupported)
+                    echo "MaxBright is running, display does not support EDR boost (set to +$percent%)"
+                    ;;
+                *)
+                    echo "MaxBright is running, $runtime_status (set to +$percent%)"
+                    ;;
+            esac
+        elif [ "$enabled" = 1 ]; then
             echo "MaxBright is $state, boost on at +$percent%"
         else
             echo "MaxBright is $state, boost off (set to +$percent%)"
@@ -45,15 +111,17 @@ case "$command" in
     -h | --help | help)
         usage
         ;;
-    *[!0-9]*)
+    "" | *[!0-9]*)
         usage >&2
         exit 1
         ;;
     *)
-        if [ "$command" -gt 100 ]; then
+        stripped="${command#"${command%%[!0]*}"}"
+        : "${stripped:=0}"
+        if [ "${#stripped}" -gt 3 ] || [ "$stripped" -gt 100 ]; then
             echo "maxbright: the boost goes up to 100" >&2
             exit 1
         fi
-        send "boost/$command"
+        send "boost/$stripped"
         ;;
 esac

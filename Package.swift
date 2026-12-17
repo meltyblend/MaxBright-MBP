@@ -5,6 +5,7 @@ let package = Package(
     name: "MaxBright",
     platforms: [.macOS(.v13)],
     targets: [
-        .executableTarget(name: "MaxBright", path: "Sources/MaxBright")
+        .executableTarget(name: "MaxBright", path: "Sources/MaxBright"),
+        .testTarget(name: "MaxBrightTests", dependencies: ["MaxBright"])
     ]
 )

@@ -5,13 +5,21 @@ import MetalKit
 ///
 /// While EDR content is on screen, macOS switches the XDR panel into EDR mode: the backlight is driven past
 /// the SDR limit and headroom above SDR white becomes available. The window draws nothing visible.
+@MainActor
 final class EDRTriggerWindow: NSWindow {
+    nonisolated static var isMetalAvailable: Bool {
+        MTLCreateSystemDefaultDevice() != nil
+    }
+
     private let renderer: ClearRenderer
+    private let metalView: MTKView
 
     init?(screen: NSScreen) {
         guard let device = MTLCreateSystemDefaultDevice(), let renderer = ClearRenderer(device: device) else { return nil }
         self.renderer = renderer
         let rect = Self.frame(on: screen)
+        let view = MTKView(frame: NSRect(origin: .zero, size: rect.size), device: device)
+        self.metalView = view
         super.init(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
 
         isOpaque = false
@@ -23,7 +31,6 @@ final class EDRTriggerWindow: NSWindow {
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         sharingType = .none
 
-        let view = MTKView(frame: NSRect(origin: .zero, size: rect.size), device: device)
         view.delegate = renderer
         view.colorPixelFormat = .rgba16Float
         view.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
@@ -32,6 +39,12 @@ final class EDRTriggerWindow: NSWindow {
         view.layer?.isOpaque = false
         (view.layer as? CAMetalLayer)?.wantsExtendedDynamicRangeContent = true
         contentView = view
+    }
+
+    override func close() {
+        metalView.isPaused = true
+        metalView.delegate = nil
+        super.close()
     }
 
     /// Keeps the window parked in the bottom-left corner of `screen` and on screen.
@@ -46,6 +59,7 @@ final class EDRTriggerWindow: NSWindow {
     }
 }
 
+@MainActor
 private final class ClearRenderer: NSObject, MTKViewDelegate {
     private let queue: MTLCommandQueue
 
