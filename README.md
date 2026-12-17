@@ -32,14 +32,12 @@ Click the sun icon in the menu bar:
 
 With **Brightness keys go past maximum** on (the default), F1 and F2 work as one continuous brightness range:
 
-- Below full system brightness, the keys work exactly as usual.
+- Below full system brightness, the keys adjust standard brightness smoothly using MaxBright's on-screen indicator so it never collides with the system HUD.
 - At full system brightness, F2 (brightness up) turns the boost back on at its last level. Each further press raises it 10%, up to +100%.
-- F1 (brightness down) lowers the boost 10% per press. When it reaches zero the boost turns off, and the next F1 lowers system brightness as usual.
+- F1 (brightness down) lowers the boost 10% per press. When it reaches zero the boost turns off, and the next F1 lowers system brightness seamlessly.
 - Hold ⌥⇧ for 2.5% steps.
 
-A small indicator near the bottom of the screen shows the boost level and the resulting nits.
-
-While the panel is in EDR mode, macOS drops brightness-key presses or changes the setting without dimming the screen. EDR mode includes the several seconds the panel takes to leave it after the boost turns off, and any time other HDR content is on screen. In that state MaxBright applies the brightness step itself, and the indicator shows the regular brightness level.
+A small indicator near the bottom of the screen shows the current brightness or boost level and the resulting nits.
 
 Reading the brightness keys needs **Accessibility** permission. MaxBright asks the first time it launches. If you dismissed the request, use **Grant access…** in the menu, or turn on MaxBright under System Settings › Privacy & Security › Accessibility. After each update, approve it again when asked.
 

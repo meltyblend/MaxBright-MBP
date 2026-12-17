@@ -37,8 +37,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             let controller = BrightnessController.shared
             let hud = BoostHUD(controller: controller)
-            controller.onBrightnessKey = { mode in
-                hud.show(mode: mode)
+            controller.onBrightnessKey = { mode, expectedBrightness in
+                hud.show(mode: mode, expectedBrightness: expectedBrightness)
+            }
+            controller.onBrightnessKeyPassThrough = {
+                hud.stop()
             }
             controller.start()
 

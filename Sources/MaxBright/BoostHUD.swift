@@ -75,7 +75,7 @@ final class BoostHUD {
         panel.orderOut(nil)
     }
 
-    func show(mode: BrightnessController.HUDMode = .boost) {
+    func show(mode: BrightnessController.HUDMode = .boost, expectedBrightness: Double? = nil) {
         hideTask?.cancel()
         hideTask = nil
 
@@ -95,7 +95,7 @@ final class BoostHUD {
         guard let screen else { return }
 
         readings.mode = mode
-        readings.update()
+        readings.update(expectedBrightness: expectedBrightness)
         host.layoutSubtreeIfNeeded()
 
         let fittingSize = host.fittingSize
@@ -173,9 +173,14 @@ private final class HUDReadings: ObservableObject {
     @Published private(set) var brightness: Double = 0
     @Published private(set) var standardNits: Double?
 
-    func update() {
-        let rawBrightness = PanelLuminance.userBrightness() ?? 0
-        let brightness = rawBrightness.isFinite ? Double(min(max(rawBrightness, 0), 1)) : 0
+    func update(expectedBrightness: Double? = nil) {
+        let brightness: Double
+        if let expectedBrightness, expectedBrightness.isFinite {
+            brightness = min(max(expectedBrightness, 0), 1)
+        } else {
+            let rawBrightness = PanelLuminance.userBrightness() ?? 0
+            brightness = rawBrightness.isFinite ? Double(min(max(rawBrightness, 0), 1)) : 0
+        }
         let rawNits = PanelLuminance.standardWhiteNits()
         let standardNits = (rawNits?.isFinite == true) ? rawNits : nil
         if brightness != self.brightness { self.brightness = brightness }

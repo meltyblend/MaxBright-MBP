@@ -117,7 +117,9 @@ final class BrightnessController: ObservableObject {
     @Published private(set) var builtInAppliedBoost: Double = 1
 
     /// Called after a brightness key changed the boost or system brightness, e.g. to show the HUD.
-    var onBrightnessKey: ((HUDMode) -> Void)?
+    var onBrightnessKey: ((HUDMode, Double?) -> Void)?
+    /// Called when a brightness key is passed through to macOS so any visible MaxBright HUD hides immediately.
+    var onBrightnessKeyPassThrough: (() -> Void)?
 
     var isBoosting: Bool {
         switch status {
@@ -320,9 +322,15 @@ final class BrightnessController: ObservableObject {
 
     /// The brightness keys carry on past the top of the system range. At full system brightness, brightness-up
     /// raises the boost and brightness-down lowers it a step at a time; once the boost is off, brightness-down
-    /// dims the display as usual. Returns whether the key press was used.
+    /// dims the display directly using the unified MaxBright HUD so macOS's native HUD never pops up on top.
+    /// Returns whether the key press was used.
     func handleBrightnessKey(_ key: BrightnessKeyTap.Key, fine: Bool) -> Bool {
-        guard let brightness = PanelLuminance.userBrightness(), brightness.isFinite else { return false }
+        guard let brightness = PanelLuminance.userBrightness(), brightness.isFinite else {
+            DispatchQueue.main.async { [weak self] in
+                self?.onBrightnessKeyPassThrough?()
+            }
+            return false
+        }
         let canBoost = Self.canInterceptBrightnessKey(
             brightness: brightness,
             pauseReason: pauseReason(refreshPower: false),
@@ -339,17 +347,21 @@ final class BrightnessController: ObservableObject {
             if handled {
                 DispatchQueue.main.async { [weak self] in
                     if shouldRefresh { self?.refresh() }
-                    self?.onBrightnessKey?(.boost)
+                    self?.onBrightnessKey?(.boost, nil)
                 }
                 return true
             }
         }
-        // While the panel is in EDR mode, including the several seconds it takes to leave it after the boost
-        // turns off, macOS ignores brightness keys or changes the setting without dimming the screen. Setting the
-        // brightness directly works in that state, so do the step here instead.
-        guard PanelLuminance.isInEDRMode, PanelLuminance.stepUserBrightness(up: key == .up, fine: fine) else { return false }
+        // Step system brightness directly across the full 0...1 range (both inside and outside EDR mode) so
+        // transitions across 100% or out of EDR never trigger macOS's native HUD over MaxBright's HUD.
+        guard let newBrightness = PanelLuminance.stepUserBrightness(from: brightness, up: key == .up, fine: fine) else {
+            DispatchQueue.main.async { [weak self] in
+                self?.onBrightnessKeyPassThrough?()
+            }
+            return false
+        }
         DispatchQueue.main.async { [weak self] in
-            self?.onBrightnessKey?(.systemBrightness)
+            self?.onBrightnessKey?(.systemBrightness, Double(newBrightness))
         }
         return true
     }

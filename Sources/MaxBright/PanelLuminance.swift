@@ -42,14 +42,22 @@ enum PanelLuminance {
         return getBrightness(id, &brightness) == 0 ? brightness : nil
     }
 
-    /// Moves the brightness setting one step the way the brightness keys do: sixteenths, or sixty-fourths for
-    /// fine steps, snapped to that grid. Returns whether the setting could be changed.
-    static func stepUserBrightness(up: Bool, fine: Bool) -> Bool {
-        guard let setBrightness, let id = builtInDisplayID(), let current = userBrightness() else { return false }
+    nonisolated static func targetBrightness(from current: Float, up: Bool, fine: Bool) -> Float {
+        let clamped = current.isFinite ? min(max(current, 0), 1) : 0
         let steps: Float = fine ? 64 : 16
-        let position = current * steps
+        let position = clamped * steps
         let target = (up ? (position + 0.01).rounded(.down) + 1 : (position - 0.01).rounded(.up) - 1) / steps
-        return setBrightness(id, min(max(target, 0), 1)) == 0
+        return min(max(target, 0), 1)
+    }
+
+    /// Moves the brightness setting one step the way the brightness keys do: sixteenths, or sixty-fourths for
+    /// fine steps, snapped to that grid. Returns the resulting target brightness, or nil if unavailable.
+    static func stepUserBrightness(from current: Float? = nil, up: Bool, fine: Bool) -> Float? {
+        guard let setBrightness,
+              let id = builtInDisplayID(),
+              let current = current ?? userBrightness() else { return nil }
+        let target = targetBrightness(from: current, up: up, fine: fine)
+        return setBrightness(id, target) == 0 ? target : nil
     }
 
     /// Whether the built-in panel is in EDR mode, which includes the several seconds it takes to leave it after
