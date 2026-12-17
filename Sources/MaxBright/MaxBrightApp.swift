@@ -32,6 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
 
+            // Ensure accessory activation policy before creating windows so HUD/EDR panels join full-screen Spaces.
+            NSApp.setActivationPolicy(.accessory)
+
             let controller = BrightnessController.shared
             let hud = BoostHUD(controller: controller)
             controller.onBrightnessKey = { mode in

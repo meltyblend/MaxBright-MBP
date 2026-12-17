@@ -5,8 +5,16 @@ import SwiftUI
 @MainActor
 final class BoostHUD {
     private static let cornerRadius: CGFloat = 16
+    static let hudLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.assistiveTechHighWindow)))
+    static let activeSpaceBehavior: NSWindow.CollectionBehavior = [
+        .moveToActiveSpace, .stationary, .ignoresCycle, .fullScreenAuxiliary, .canJoinAllApplications,
+    ]
+    static let allSpacesBehavior: NSWindow.CollectionBehavior = [
+        .canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary, .canJoinAllApplications,
+    ]
 
     private let panel: NSPanel
+    var configuredPanel: NSPanel { panel }
     private let host: NSHostingView<HUDView>
     private let readings = HUDReadings()
     private nonisolated(unsafe) var refreshTimer: Timer?
@@ -32,14 +40,18 @@ final class BoostHUD {
         background.addSubview(host)
 
         panel = NSPanel(contentRect: background.frame, styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: true)
+                        backing: .buffered, defer: false)
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.worksWhenModal = true
+        panel.canBecomeVisibleWithoutLogin = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.ignoresMouseEvents = true
         panel.isReleasedWhenClosed = false
-        panel.level = .screenSaver
-        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        panel.level = Self.hudLevel
+        panel.collectionBehavior = Self.allSpacesBehavior
         panel.contentView = background
     }
 
@@ -68,10 +80,18 @@ final class BoostHUD {
         hideTask = nil
 
         let mouseLocation = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first(where: { $0.displayID.map { CGDisplayIsBuiltin($0) != 0 } ?? false })
-            ?? NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) })
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
+        let builtInScreen = NSScreen.screens.first(where: { $0.displayID.map { CGDisplayIsBuiltin($0) != 0 } ?? false })
+        let mouseScreen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) })
+        let screen: NSScreen?
+        switch mode {
+        case .boost:
+            let mouseXDR = mouseScreen.flatMap {
+                $0.maximumPotentialExtendedDynamicRangeColorComponentValue > 1 ? $0 : nil
+            }
+            screen = mouseXDR ?? builtInScreen ?? mouseScreen ?? NSScreen.main ?? NSScreen.screens.first
+        case .systemBrightness:
+            screen = builtInScreen ?? mouseScreen ?? NSScreen.main ?? NSScreen.screens.first
+        }
         guard let screen else { return }
 
         readings.mode = mode
@@ -91,7 +111,16 @@ final class BoostHUD {
             context.duration = 0
             panel.animator().alphaValue = 1
         }
-        panel.orderFrontRegardless()
+        panel.alphaValue = 1
+        panel.level = Self.hudLevel
+        if !panel.isVisible || !panel.isOnActiveSpace {
+            // Briefly move onto the active Space (including full-screen Spaces) before re-arming all-Spaces behavior.
+            panel.collectionBehavior = Self.activeSpaceBehavior
+            panel.orderFrontRegardless()
+            panel.collectionBehavior = Self.allSpacesBehavior
+        } else {
+            panel.orderFrontRegardless()
+        }
 
         // The brightness and nits change outside the app (the setting applies a moment after it is set, and the
         // panel ramps in and out of EDR mode), so keep reading them while the HUD is up.

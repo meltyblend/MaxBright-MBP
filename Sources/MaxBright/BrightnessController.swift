@@ -225,6 +225,15 @@ final class BrightnessController: ObservableObject {
                 }
             }))
         }
+        observers.append((workspace, workspace.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refresh()
+            }
+        }))
 
         keyTap.onAccessRevoked = { [weak self] in
             self?.handleAccessRevoked()

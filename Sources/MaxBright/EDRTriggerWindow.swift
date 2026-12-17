@@ -6,10 +6,17 @@ import MetalKit
 /// While EDR content is on screen, macOS switches the XDR panel into EDR mode: the backlight is driven past
 /// the SDR limit and headroom above SDR white becomes available. The window draws nothing visible.
 @MainActor
-final class EDRTriggerWindow: NSWindow {
+final class EDRTriggerWindow: NSPanel {
     nonisolated static var isMetalAvailable: Bool {
         MTLCreateSystemDefaultDevice() != nil
     }
+
+    private static let activeSpaceBehavior: NSWindow.CollectionBehavior = [
+        .moveToActiveSpace, .stationary, .ignoresCycle, .fullScreenAuxiliary, .canJoinAllApplications,
+    ]
+    private static let allSpacesBehavior: NSWindow.CollectionBehavior = [
+        .canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary, .canJoinAllApplications,
+    ]
 
     private let renderer: ClearRenderer
     private let metalView: MTKView
@@ -20,15 +27,19 @@ final class EDRTriggerWindow: NSWindow {
         let rect = Self.frame(on: screen)
         let view = MTKView(frame: NSRect(origin: .zero, size: rect.size), device: device)
         self.metalView = view
-        super.init(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        super.init(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
 
+        isFloatingPanel = true
+        hidesOnDeactivate = false
+        worksWhenModal = true
+        canBecomeVisibleWithoutLogin = true
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
         ignoresMouseEvents = true
         isReleasedWhenClosed = false
         level = .screenSaver
-        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        collectionBehavior = Self.allSpacesBehavior
         sharingType = .none
 
         view.delegate = renderer
@@ -51,7 +62,11 @@ final class EDRTriggerWindow: NSWindow {
     func pin(to screen: NSScreen) {
         let target = Self.frame(on: screen)
         if frame != target { setFrame(target, display: true) }
-        if !isVisible { orderFrontRegardless() }
+        if !isVisible || !isOnActiveSpace {
+            collectionBehavior = Self.activeSpaceBehavior
+            orderFrontRegardless()
+            collectionBehavior = Self.allSpacesBehavior
+        }
     }
 
     private static func frame(on screen: NSScreen) -> NSRect {
